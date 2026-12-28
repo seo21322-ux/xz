@@ -307,7 +307,7 @@ body::before{content:"";position:fixed;inset:-10%;z-index:-1;pointer-events:none
       沒網路時記的帳先存在這支手機，有網路會自動上傳；每一筆都有自己的識別碼，重複上傳也只會記一次。修改或刪除已上傳的紀錄、更新資產需要網路。<br><br>
       <button class="lnk" id="openSetup" style="padding-left:0">連線設定</button>
       <button class="lnk" id="copyQueue">複製未上傳的紀錄</button>
-      <small id="appVersion" style="display:block;text-align:right;margin-top:8px;font-size:12px;color:#70637a">v1.2 測試版</small>
+      <small id="appVersion" style="display:block;text-align:right;margin-top:8px;font-size:12px;color:#70637a">v1.1</small>
     </div>
   </div>
 </div>
@@ -996,7 +996,8 @@ function parseSetup(t){
   return {url:u&&u[0],key:k&&k[0]};
 }
 // Google Drive appDataFolder stores only the connection, never the local queue.
-const googleClientId = '';
+const googleClientId = new URLSearchParams(location.search).get('google')==='1'
+  ? '453379169401-ookobhbmo8pfks5tcp6vuu1494usl74k.apps.googleusercontent.com' : '';
 const googleScope = 'https://www.googleapis.com/auth/drive.appdata';
 function showGoogleSetup(){
   $('googlePanel').hidden=!googleClientId;
@@ -1004,7 +1005,7 @@ function showGoogleSetup(){
   $('googleHint').textContent=cfg?
     '將本機的帳本網址與金鑰存入所選 Google 帳號的私人應用程式資料夾。請只選自己的帳號。':
     '先在原瀏覽器綁定，再用同一帳號取回設定。此瀏覽器會保留帳本存取權，僅限私人裝置。';
-  $('googleMsg').textContent='';
+  if(!$('googleConnect').disabled)$('googleMsg').textContent='';
 }
 async function googleConnection(token,local){
   const api='https://www.googleapis.com/drive/v3/files';
@@ -1041,10 +1042,12 @@ async function googleConnection(token,local){
 function initGoogle(){
   showGoogleSetup();
   if(!googleClientId)return;
+  $('appVersion').textContent='v1.2 測試版';
   const btn=$('googleConnect'),status=$('googleMsg');
   const script=document.createElement('script');
   script.src='https://accounts.google.com/gsi/client';
-  script.onload=()=>{btn.disabled=false};
+  status.textContent='載入 Google 登入中…';
+  script.onload=()=>{btn.disabled=false;status.textContent=''};
   script.onerror=()=>{status.textContent='無法載入 Google 登入，請連網後重新整理或手動設定。'};
   document.head.appendChild(script);
   btn.onclick=()=>{
@@ -1103,7 +1106,7 @@ $('date').value=todayStr();
   catch(e){msg('bad','無法讀取手機裡的資料：'+(e&&e.name||''));}
   await refreshQueue();
   initGoogle();
-  if(!cfg){go('setup');}else{go('add');}
+  if(!cfg||googleClientId){go('setup');$('setupCancel').hidden=!cfg;}else{go('add');}
   renderAll();
   if(navigator.storage&&navigator.storage.persist){
     try{const ok=(await navigator.storage.persisted())||(await navigator.storage.persist());
