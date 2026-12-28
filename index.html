@@ -307,7 +307,7 @@ body::before{content:"";position:fixed;inset:-10%;z-index:-1;pointer-events:none
       沒網路時記的帳先存在這支手機，有網路會自動上傳；每一筆都有自己的識別碼，重複上傳也只會記一次。修改或刪除已上傳的紀錄、更新資產需要網路。<br><br>
       <button class="lnk" id="openSetup" style="padding-left:0">連線設定</button>
       <button class="lnk" id="copyQueue">複製未上傳的紀錄</button>
-      <small id="appVersion" style="display:block;text-align:right;margin-top:8px;font-size:12px;color:#70637a">v1.1</small>
+      <small id="appVersion" style="display:block;text-align:right;margin-top:8px;font-size:12px;color:#70637a">v1.2</small>
     </div>
   </div>
 </div>
@@ -996,8 +996,7 @@ function parseSetup(t){
   return {url:u&&u[0],key:k&&k[0]};
 }
 // Google Drive appDataFolder stores only the connection, never the local queue.
-const googleClientId = new URLSearchParams(location.search).get('google')==='1'
-  ? '453379169401-ookobhbmo8pfks5tcp6vuu1494usl74k.apps.googleusercontent.com' : '';
+const googleClientId = '453379169401-ookobhbmo8pfks5tcp6vuu1494usl74k.apps.googleusercontent.com';
 const googleScope = 'https://www.googleapis.com/auth/drive.appdata';
 function showGoogleSetup(){
   $('googlePanel').hidden=!googleClientId;
@@ -1042,13 +1041,14 @@ async function googleConnection(token,local){
 function initGoogle(){
   showGoogleSetup();
   if(!googleClientId)return;
-  $('appVersion').textContent='v1.2 測試版';
+  if($('googleSdk'))return;
   const btn=$('googleConnect'),status=$('googleMsg');
   const script=document.createElement('script');
+  script.id='googleSdk';
   script.src='https://accounts.google.com/gsi/client';
   status.textContent='載入 Google 登入中…';
   script.onload=()=>{btn.disabled=false;status.textContent=''};
-  script.onerror=()=>{status.textContent='無法載入 Google 登入，請連網後重新整理或手動設定。'};
+  script.onerror=()=>{script.remove();status.textContent='無法載入 Google 登入，請連網後重新整理或手動設定。'};
   document.head.appendChild(script);
   btn.onclick=()=>{
     const local=cfg;
@@ -1075,7 +1075,7 @@ function initGoogle(){
     }catch(e){finish('無法啟動 Google 登入。')}
   };
 }
-$('openSetup').onclick=()=>{showGoogleSetup();$('setupTxt').value='';$('setupErr').textContent='';$('setupCancel').hidden=!cfg;go('setup');};
+$('openSetup').onclick=()=>{initGoogle();$('setupTxt').value='';$('setupErr').textContent='';$('setupCancel').hidden=!cfg;go('setup');};
 $('setupCancel').onclick=()=>go('add');
 $('setupGo').onclick=async()=>{
   const p=parseSetup($('setupTxt').value);
@@ -1105,8 +1105,7 @@ $('date').value=todayStr();
   try{cfg=await S.kvGet('cfg')||null;snap=await S.kvGet('snap')||null;serverSheet=await S.kvGet('sheet')||'';quickCache=await S.kvGet('quick')||null;}
   catch(e){msg('bad','無法讀取手機裡的資料：'+(e&&e.name||''));}
   await refreshQueue();
-  initGoogle();
-  if(!cfg||googleClientId){go('setup');$('setupCancel').hidden=!cfg;}else{go('add');}
+  if(!cfg){initGoogle();go('setup');$('setupCancel').hidden=!cfg;}else{go('add');}
   renderAll();
   if(navigator.storage&&navigator.storage.persist){
     try{const ok=(await navigator.storage.persisted())||(await navigator.storage.persist());
