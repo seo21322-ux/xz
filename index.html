@@ -217,7 +217,13 @@ body::before{content:"";position:fixed;inset:-10%;z-index:-1;pointer-events:none
   <div class="page" id="p-setup">
     <div class="hd"><h1>連線設定</h1></div>
     <div class="setup">
-      這個 App 沒網路也能記帳；有網路時，會透過你自己的 Google 程式寫進試算表。這支手機只要設定一次。
+      <section id="googlePanel" hidden>
+        <button class="go" id="googleConnect" disabled>使用 Google 帳號連線</button>
+        <p id="googleHint" class="small"></p>
+        <p id="googleMsg" role="status"></p>
+        <hr><b>手動設定</b><br>
+      </section>
+      這個 App 沒網路也能記帳；有網路時，會透過你自己的 Google 程式寫進試算表。每個瀏覽器只要設定一次。
       <ol>
         <li>在 Google Apps Script 編輯器執行「建立金鑰」。</li>
         <li>把執行記錄裡「設定碼」那一整行複製，貼到下面。<br>（如果只看到金鑰，就再把部署的網址也貼進來，順序不拘。）</li>
@@ -989,12 +995,95 @@ function parseSetup(t){
   const k=rest.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
   return {url:u&&u[0],key:k&&k[0]};
 }
-$('openSetup').onclick=()=>{$('setupTxt').value='';$('setupErr').textContent='';$('setupCancel').hidden=!cfg;go('setup');};
+// Google Drive appDataFolder stores only the connection, never the local queue.
+const googleClientId = new URLSearchParams(location.search).get('google')==='1'
+  ? '453379169401-ookobhbmo8pfks5tcp6vuu1494usl74k.apps.googleusercontent.com' : '';
+const googleScope = 'https://www.googleapis.com/auth/drive.appdata';
+function showGoogleSetup(){
+  $('googlePanel').hidden=!googleClientId;
+  $('googleConnect').textContent=cfg?'綁定 Google 帳號':'使用 Google 帳號連線';
+  $('googleHint').textContent=cfg?
+    '將本機的帳本網址與金鑰存入所選 Google 帳號的私人應用程式資料夾。請只選自己的帳號。':
+    '先在原瀏覽器綁定，再用同一帳號取回設定。此瀏覽器會保留帳本存取權，僅限私人裝置。';
+  if(!$('googleConnect').disabled)$('googleMsg').textContent='';
+}
+async function googleConnection(token,local){
+  const api='https://www.googleapis.com/drive/v3/files';
+  const name='xz-connection-v1.json';
+  const fail=message=>{throw new Error(message)};
+  async function drive(url,options={}){
+    const res=await fetch(url,{...options,redirect:'error',cache:'no-store',
+      headers:{Authorization:'Bearer '+token,...options.headers},signal:AbortSignal.timeout(30000)});
+    if(!res.ok)fail('Google 雲端硬碟連線失敗，請確認授權及網路。');
+    return res.json();
+  }
+  const query=new URLSearchParams({spaces:'appDataFolder',q:"name = '"+name+"' and trashed = false",fields:'nextPageToken,files(id)'});
+  const list=await drive(api+'?'+query);
+  if(!Array.isArray(list.files)||list.files.length>1||list.nextPageToken)fail('找到多份設定，已停止連線。');
+  if(!list.files.length){
+    if(!local)fail('此帳號尚未綁定。請在原瀏覽器的「帳本 → 連線設定」先綁定。');
+    const boundary='xz'+S.newId();
+    const body=[{name,parents:['appDataFolder']},{url:local.url,key:local.key}]
+      .map(data=>'--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify(data)+'\r\n').join('')+'--'+boundary+'--';
+    await drive('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart',{
+      method:'POST',headers:{'Content-Type':'multipart/related; boundary='+boundary},body});
+    return;
+  }
+  const saved=await drive(api+'/'+encodeURIComponent(list.files[0].id)+'?alt=media');
+  const parsed=parseSetup(saved.url+' '+saved.key);
+  if(!parsed.url||!parsed.key||parsed.url!==saved.url||parsed.key!==saved.key)fail('設定格式錯誤，請使用手動連線。');
+  if(local){
+    if(local.url!==parsed.url||local.key!==parsed.key)fail('這個 Google 帳號已有不同設定，未覆寫。');
+    return;
+  }
+  if((await S.qAll()).length||await S.kvGet('cfg')||cfg)fail('本機已有設定或待上傳紀錄，已停止匯入。');
+  await saveConnection(parsed);
+}
+function initGoogle(){
+  showGoogleSetup();
+  if(!googleClientId)return;
+  $('appVersion').textContent='v1.2 測試版';
+  const btn=$('googleConnect'),status=$('googleMsg');
+  const script=document.createElement('script');
+  script.src='https://accounts.google.com/gsi/client';
+  status.textContent='載入 Google 登入中…';
+  script.onload=()=>{btn.disabled=false;status.textContent=''};
+  script.onerror=()=>{status.textContent='無法載入 Google 登入，請連網後重新整理或手動設定。'};
+  document.head.appendChild(script);
+  btn.onclick=()=>{
+    const local=cfg;
+    if(local&&!confirm('確認要把帳本連線金鑰備份到接下來選擇的 Google 帳號嗎？'))return;
+    const finish=message=>{
+      status.textContent=message;
+      for(const el of [btn,$('setupGo'),$('setupCancel'),$('setupTxt')])el.disabled=false;
+    };
+    for(const el of [btn,$('setupGo'),$('setupCancel'),$('setupTxt')])el.disabled=true;
+    status.textContent='等待 Google 授權…';
+    try{
+      google.accounts.oauth2.initTokenClient({
+        client_id:googleClientId,scope:googleScope,include_granted_scopes:false,
+        error_callback:()=>finish('未完成登入，請允許彈出視窗後再試。'),
+        callback:async result=>{
+          if(result.error||!result.access_token)return finish('未取得 Google 授權。');
+          status.textContent='正在確認帳本設定…';
+          try{
+            await googleConnection(result.access_token,local);
+            finish(local?'綁定完成。其他瀏覽器可用同一帳號連線。':'');
+          }catch(e){finish(e.name==='Error'?e.message:'連線未完成，請稍後重試。')}
+        }
+      }).requestAccessToken({prompt:'select_account'});
+    }catch(e){finish('無法啟動 Google 登入。')}
+  };
+}
+$('openSetup').onclick=()=>{showGoogleSetup();$('setupTxt').value='';$('setupErr').textContent='';$('setupCancel').hidden=!cfg;go('setup');};
 $('setupCancel').onclick=()=>go('add');
 $('setupGo').onclick=async()=>{
   const p=parseSetup($('setupTxt').value);
   if(!p.url){$('setupErr').textContent='找不到網址（要是 https://script.google.com/macros/s/…/exec）。';return;}
   if(!p.key){$('setupErr').textContent='找不到金鑰（「建立金鑰」執行記錄裡那一串）。';return;}
+  await saveConnection(p);
+};
+async function saveConnection(p){
   const old=cfg;cfg=p;$('setupGo').disabled=true;$('setupErr').textContent='測試中…';
   try{
     const j=await apiCall('read',{},30000);
@@ -1016,7 +1105,8 @@ $('date').value=todayStr();
   try{cfg=await S.kvGet('cfg')||null;snap=await S.kvGet('snap')||null;serverSheet=await S.kvGet('sheet')||'';quickCache=await S.kvGet('quick')||null;}
   catch(e){msg('bad','無法讀取手機裡的資料：'+(e&&e.name||''));}
   await refreshQueue();
-  if(!cfg){go('setup');}else{go('add');}
+  initGoogle();
+  if(!cfg||googleClientId){go('setup');$('setupCancel').hidden=!cfg;}else{go('add');}
   renderAll();
   if(navigator.storage&&navigator.storage.persist){
     try{const ok=(await navigator.storage.persisted())||(await navigator.storage.persist());
