@@ -217,6 +217,11 @@ body::before{content:"";position:fixed;inset:-10%;z-index:-1;pointer-events:none
   <div class="page" id="p-setup">
     <div class="hd"><h1>連線設定</h1></div>
     <div class="setup">
+      <section id="widgetSetup" hidden>
+        <button type="button" class="go" id="copyWidget">複製桌面小工具設定碼</button>
+        <p class="small" id="widgetHint" role="status"></p>
+        <hr>
+      </section>
       <section id="googlePanel" hidden>
         <button class="go" id="googleConnect" disabled>使用 Google 帳號連線</button>
         <p id="googleHint" class="small"></p>
@@ -1075,7 +1080,26 @@ function initGoogle(){
     }catch(e){finish('無法啟動 Google 登入。')}
   };
 }
-$('openSetup').onclick=()=>{initGoogle();$('setupTxt').value='';$('setupErr').textContent='';$('setupCancel').hidden=!cfg;go('setup');};
+$('copyWidget').onclick=async()=>{
+  const hint=$('widgetHint');
+  if(!cfg || $('setupGo').disabled)return;
+  const p=parseSetup(cfg.url+' '+cfg.key);
+  if(!p.url||!p.key||p.url!==cfg.url||p.key!==cfg.key){
+    hint.textContent='找不到完整設定碼，請確認帳本已連線。';
+    return;
+  }
+  if(!confirm('設定碼含有可讀寫帳本的金鑰。請只貼到自己的 Scriptable「小舟餘額」，不要分享。確定複製？'))return;
+  try{
+    await navigator.clipboard.writeText(p.url+' '+p.key);
+    hint.textContent='已複製。請到 Scriptable 貼上並連線，完成後複製其他文字清除剪貼簿內容。';
+  }catch(e){
+    hint.textContent='複製失敗。請在原本記帳的瀏覽器允許複製，再按一次。';
+  }
+};
+$('openSetup').onclick=()=>{
+  $('widgetSetup').hidden=!cfg;
+  $('widgetHint').textContent='使用現有帳本設定，無須重新建立金鑰。';
+  initGoogle();$('setupTxt').value='';$('setupErr').textContent='';$('setupCancel').hidden=!cfg;go('setup');};
 $('setupCancel').onclick=()=>go('add');
 $('setupGo').onclick=async()=>{
   const p=parseSetup($('setupTxt').value);
